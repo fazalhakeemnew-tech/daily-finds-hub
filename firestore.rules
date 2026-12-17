@@ -1,0 +1,268 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 1: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3 & Primitive Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Verified Admin Gate (Email Spoofing Guard: requires email_verified == true)
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'fazalhakeemnew@gmail.com';
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidSlug(val, minLen, maxLen) {
+      return isValidString(val, minLen, maxLen) && val.matches('^[a-z0-9-]+$');
+    }
+
+    function isValidHttpUrl(val, minLen, maxLen) {
+      return isValidString(val, minLen, maxLen) && val.matches('^https?://.+');
+    }
+
+    function isValidEmail(val) {
+      return isValidString(val, 5, 160) && val.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
+    // Total Array Guarding: bounded list size + element type check when non-empty
+    function isValidStringArray(arr, maxItems, maxItemLen) {
+      return arr is list
+        && arr.size() <= maxItems
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= maxItemLen));
+    }
+
+    // Validation Blueprint: Category
+    function isValidCategory(data) {
+      return data.keys().hasAll(['name', 'slug', 'description', 'image', 'authorUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'slug', 'description', 'image', 'authorUid', 'createdAt', 'updatedAt'])
+        && isValidString(data.name, 1, 80)
+        && isValidSlug(data.slug, 1, 80)
+        && isValidString(data.description, 1, 300)
+        && isValidString(data.image, 1, 500)
+        && isValidString(data.authorUid, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Product
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'title', 'shortDescription', 'fullReview', 'highlights', 'considerations',
+          'categorySlug', 'section', 'isDeal', 'isTrending', 'storeName',
+          'affiliateUrl', 'image', 'authorUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'shortDescription', 'fullReview', 'highlights', 'considerations',
+          'categorySlug', 'section', 'isDeal', 'isTrending', 'storeName',
+          'affiliateUrl', 'image', 'authorUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.title, 2, 140)
+        && isValidString(data.shortDescription, 4, 400)
+        && isValidString(data.fullReview, 4, 2500)
+        && isValidStringArray(data.highlights, 10, 300)
+        && isValidStringArray(data.considerations, 10, 300)
+        && isValidSlug(data.categorySlug, 1, 80)
+        && data.section in ['today', 'trending', 'new']
+        && data.isDeal is bool
+        && data.isTrending is bool
+        && isValidString(data.storeName, 1, 80)
+        && isValidHttpUrl(data.affiliateUrl, 8, 600)
+        && isValidString(data.image, 1, 500)
+        && isValidString(data.authorUid, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: BlogPost
+    function isValidPost(data) {
+      return data.keys().hasAll([
+          'title', 'slug', 'excerpt', 'content', 'categorySlug',
+          'readTime', 'publishedAt', 'image', 'authorUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'slug', 'excerpt', 'content', 'categorySlug',
+          'readTime', 'publishedAt', 'image', 'authorUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(data.title, 2, 160)
+        && isValidSlug(data.slug, 2, 120)
+        && isValidString(data.excerpt, 4, 400)
+        && isValidStringArray(data.content, 25, 2500)
+        && isValidSlug(data.categorySlug, 1, 80)
+        && isValidString(data.readTime, 1, 40)
+        && isValidString(data.publishedAt, 1, 60)
+        && isValidString(data.image, 1, 500)
+        && isValidString(data.authorUid, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: SiteSettings
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll(['whatsappNumber', 'contactEmail', 'websiteUrl', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly([
+          'whatsappNumber', 'contactEmail', 'websiteUrl',
+          'cloudinaryCloudName', 'cloudinaryUploadPreset', 'updatedByUid', 'updatedAt'
+        ])
+        && isValidString(data.whatsappNumber, 5, 30)
+        && isValidEmail(data.contactEmail)
+        && isValidHttpUrl(data.websiteUrl, 8, 300)
+        && (!('cloudinaryCloudName' in data) || isValidString(data.cloudinaryCloudName, 0, 100))
+        && (!('cloudinaryUploadPreset' in data) || isValidString(data.cloudinaryUploadPreset, 0, 100))
+        && isValidString(data.updatedByUid, 1, 128)
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: NewsletterSubscriber (PII)
+    function isValidSubscriber(data) {
+      return data.keys().hasAll(['email', 'createdAt'])
+        && data.keys().hasOnly(['email', 'createdAt'])
+        && isValidEmail(data.email)
+        && data.createdAt == request.time;
+    }
+
+    // Validation Blueprint: ContactMessage (PII)
+    function isValidContactMessage(data) {
+      return data.keys().hasAll(['name', 'email', 'subject', 'message', 'createdAt'])
+        && data.keys().hasOnly(['name', 'email', 'subject', 'message', 'createdAt'])
+        && isValidString(data.name, 1, 100)
+        && isValidEmail(data.email)
+        && isValidString(data.subject, 1, 160)
+        && isValidString(data.message, 2, 2000)
+        && data.createdAt == request.time;
+    }
+
+    // Public connection health check path
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Public Categories (Admin-only writes)
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if resource.data.slug is string;
+      allow create: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'description', 'image', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    // Public Products (Admin-only writes)
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if resource.data.title is string;
+      allow create: if isAdmin()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'shortDescription', 'fullReview', 'highlights', 'considerations',
+          'categorySlug', 'section', 'isDeal', 'isTrending', 'storeName',
+          'affiliateUrl', 'image', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    // Public Blog Posts (Admin-only writes)
+    match /posts/{postId} {
+      allow get: if isValidId(postId);
+      allow list: if resource.data.slug is string;
+      allow create: if isAdmin()
+        && isValidId(postId)
+        && isValidPost(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(postId)
+        && isValidPost(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'slug', 'excerpt', 'content', 'categorySlug',
+          'readTime', 'publishedAt', 'image', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(postId);
+    }
+
+    // Public Site Settings (Admin-only writes)
+    match /site_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if resource.data.websiteUrl is string;
+      allow create: if isAdmin()
+        && isValidId(settingId)
+        && isValidSiteSettings(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(settingId)
+        && isValidSiteSettings(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'whatsappNumber', 'contactEmail', 'websiteUrl',
+          'cloudinaryCloudName', 'cloudinaryUploadPreset', 'updatedByUid', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(settingId);
+    }
+
+    // Newsletter Subscribers (PII: Visitor create only, Admin read/delete)
+    match /newsletter_subscribers/{subscriberId} {
+      allow get: if isAdmin() && isValidId(subscriberId);
+      allow list: if isAdmin() && resource.data.email is string;
+      allow create: if isValidId(subscriberId) && isValidSubscriber(incoming());
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(subscriberId);
+    }
+
+    // Contact Messages (PII: Visitor create only, Admin read/delete)
+    match /contact_messages/{messageId} {
+      allow get: if isAdmin() && isValidId(messageId);
+      allow list: if isAdmin() && resource.data.email is string;
+      allow create: if isValidId(messageId) && isValidContactMessage(incoming());
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(messageId);
+    }
+  }
+}
